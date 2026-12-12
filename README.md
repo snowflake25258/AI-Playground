@@ -29,7 +29,11 @@
 | --- | --- |
 | ![语音](docs/screenshots/speech.png) | ![视觉](docs/screenshots/vision.png) |
 
-| 健康监控 | 资源分配 |
+| 课堂平台 | 课程详情（章节 + 视频） |
+| --- | --- |
+| ![课堂平台](docs/screenshots/courses.png) | ![课程详情](docs/screenshots/course-detail.png) |
+
+| 健康监控（图表 + 仪表盘） | 资源分配（系统/可用/用户） |
 | --- | --- |
 | ![健康监控](docs/screenshots/admin-health.png) | ![资源分配](docs/screenshots/admin-resources.png) |
 

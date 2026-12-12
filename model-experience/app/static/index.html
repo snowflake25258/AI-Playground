@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>模型体验 · 教学平台</title>
 <link rel="icon" href="data:," />
-<link rel="stylesheet" href="/static/style.css?v=0.6" />
+<link rel="stylesheet" href="/static/style.css?v=0.7" />
 </head>
 <body>
 <div class="app">
@@ -197,7 +197,7 @@
     <!-- 课程 -->
     <section class="panel" id="panel-courses">
       <header class="panel-head">
-        <h2>课程</h2>
+        <h2>课堂平台</h2>
         <div class="row">
           <button class="ghost" id="course-create-toggle">新建课程</button>
           <button class="ghost" id="course-back" hidden>返回列表</button>
@@ -206,10 +206,40 @@
       <form class="inline-form" id="course-form" hidden>
         <input id="course-title" placeholder="课程标题" required />
         <input id="course-desc" placeholder="一句简介" />
+        <select id="course-level">
+          <option value="本科">本科</option>
+          <option value="高职">高职</option>
+        </select>
+        <select id="course-category">
+          <option>Python</option>
+          <option>机器学习</option>
+          <option>深度学习</option>
+          <option>具身智能</option>
+          <option>大模型开发</option>
+        </select>
+        <input id="course-hours" type="number" min="0" value="30" title="学时" />
         <button type="submit">创建</button>
       </form>
-      <div class="list" id="course-list"></div>
-      <div class="detail" id="course-detail" hidden></div>
+      <div class="filters">
+        <div class="filter-row">
+          <span class="filter-label">学历：</span>
+          <button class="chip-btn active" data-level="">全部</button>
+          <button class="chip-btn" data-level="高职">高职</button>
+          <button class="chip-btn" data-level="本科">本科</button>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">课程：</span>
+          <button class="chip-btn active" data-category="">全部</button>
+          <button class="chip-btn" data-category="Python">Python</button>
+          <button class="chip-btn" data-category="机器学习">机器学习</button>
+          <button class="chip-btn" data-category="深度学习">深度学习</button>
+          <button class="chip-btn" data-category="具身智能">具身智能</button>
+          <button class="chip-btn" data-category="大模型开发">大模型开发</button>
+        </div>
+        <input id="course-search" placeholder="搜索课程名称" />
+      </div>
+      <div class="course-grid" id="course-list"></div>
+      <div class="course-detail" id="course-detail" hidden></div>
     </section>
 
     <!-- 训练 -->
@@ -272,6 +302,14 @@
         <button class="ghost" id="health-refresh">刷新</button>
       </header>
       <div class="metric-grid" id="health-metrics"></div>
+      <div class="chart-grid">
+        <div class="chart-card"><h3>CPU 监控</h3><canvas id="cpu-chart" width="560" height="180"></canvas></div>
+        <div class="chart-card"><h3>GPU 监控</h3><canvas id="gpu-chart" width="560" height="180"></canvas></div>
+      </div>
+      <div class="chart-grid">
+        <div class="chart-card"><h3>仪表盘数据</h3><div class="dashboard" id="dashboard"></div></div>
+        <div class="chart-card"><h3>存储监控</h3><div id="storage-monitor"></div></div>
+      </div>
       <div class="detail" id="health-extra"></div>
     </section>
 
@@ -279,6 +317,13 @@
     <section class="panel" id="panel-resources">
       <header class="panel-head"><h2>资源分配</h2></header>
       <p class="hint">为教师和学生分配 Token、GPU 工时与存储配额；用量按会话字符数、训练任务数统计。操作会写入审计日志。</p>
+      <div class="filters">
+        <div class="filter-row" id="resource-tabs">
+          <button class="chip-btn active" data-res-tab="system">系统所有资源</button>
+          <button class="chip-btn" data-res-tab="available">可用资源</button>
+          <button class="chip-btn" data-res-tab="user">用户资源</button>
+        </div>
+      </div>
       <div class="list" id="resource-list"></div>
       <div class="detail" id="audit-list"></div>
     </section>
@@ -286,6 +331,6 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="/static/app.js?v=0.6"></script>
+<script src="/static/app.js?v=0.7"></script>
 </body>
 </html>

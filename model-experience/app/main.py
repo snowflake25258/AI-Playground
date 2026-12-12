@@ -308,6 +308,7 @@ async def admin_health(request: Request) -> dict:
         },
         "gpu": _gpu_info(),
         "online": db.online_counts(),
+        "users": db.role_counts(),
         "db_bytes": db.DB_PATH.stat().st_size if db.DB_PATH.exists() else 0,
         "upload_bytes": upload_bytes,
         "uptime_seconds": int(time.time() - START_TIME),
@@ -328,7 +329,20 @@ class QuotaRequest(BaseModel):
 @app.get("/api/admin/resources")
 async def admin_resources(request: Request) -> dict:
     require_admin(request)
-    return {"users": db.admin_user_rows(), "audit": db.recent_audit(20)}
+    users = db.admin_user_rows()
+    inventory = db.resources_list()
+    storage_alloc = round(sum(u["storage_gb"] for u in users), 2)
+    gpu_alloc = round(sum(u["gpu_hours"] for u in users), 2)
+    for item in inventory:
+        name = item["name"].lower()
+        if "storage" in name:
+            item["allocated"] = storage_alloc
+        elif "gpu" in name:
+            item["allocated"] = gpu_alloc
+        else:
+            item["allocated"] = 0.0
+        item["available"] = max(0.0, round(item["total"] - item["allocated"], 2))
+    return {"users": users, "audit": db.recent_audit(20), "inventory": inventory}
 
 
 @app.put("/api/admin/resources/{user_id}")
@@ -690,22 +704,33 @@ async def upload(file: UploadFile = File(...)) -> dict:
 class NewCourse(BaseModel):
     title: str
     description: str = ""
+    level: str = "本科"
+    category: str = "大模型开发"
+    hours: int = 0
 
 
 class NewLesson(BaseModel):
     title: str
     content: str = ""
+    video_url: str = ""
 
 
 @app.get("/api/courses")
-async def courses(request: Request) -> list[dict]:
-    return db.list_courses(current_user(request)["id"])
+async def courses(
+    request: Request,
+    level: str | None = None,
+    category: str | None = None,
+    q: str | None = None,
+) -> list[dict]:
+    return db.list_courses(current_user(request)["id"], level, category, q)
 
 
 @app.post("/api/courses")
 async def course_create(req: NewCourse, request: Request) -> dict:
     user = require_teacher(request)
-    course_id = db.create_course(req.title.strip(), req.description, user["id"])
+    course_id = db.create_course(
+        req.title.strip(), req.description, user["id"], req.level, req.category, req.hours
+    )
     return {"id": course_id}
 
 
@@ -733,7 +758,7 @@ async def lesson_create(course_id: int, req: NewLesson, request: Request) -> dic
         raise HTTPException(404, "课程不存在")
     if user["role"] != "admin" and course["owner_id"] != user["id"]:
         raise HTTPException(403, "只有课程负责人能加课")
-    lesson_id = db.add_lesson(course_id, req.title.strip(), req.content)
+    lesson_id = db.add_lesson(course_id, req.title.strip(), req.content, req.video_url)
     return {"id": lesson_id}
 
 

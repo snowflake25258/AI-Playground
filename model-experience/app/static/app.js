@@ -714,6 +714,9 @@ function bindPlatform() {
         body: JSON.stringify({
           title: $("#course-title").value.trim(),
           description: $("#course-desc").value.trim(),
+          level: $("#course-level").value,
+          category: $("#course-category").value,
+          hours: parseInt($("#course-hours").value, 10) || 0,
         }),
       });
       $("#course-form").hidden = true;
@@ -723,6 +726,22 @@ function bindPlatform() {
       loadCourses();
     } catch (err) { toast(err.message, "error"); }
   });
+  $("#course-search").addEventListener("input", debounce(() => {
+    courseFilter.q = $("#course-search").value.trim();
+    loadCourses();
+  }, 250));
+  $$("#panel-courses .chip-btn[data-level]").forEach((btn) => btn.addEventListener("click", () => {
+    $$("#panel-courses .chip-btn[data-level]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    courseFilter.level = btn.dataset.level;
+    loadCourses();
+  }));
+  $$("#panel-courses .chip-btn[data-category]").forEach((btn) => btn.addEventListener("click", () => {
+    $$("#panel-courses .chip-btn[data-category]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    courseFilter.category = btn.dataset.category;
+    loadCourses();
+  }));
   $("#course-back").addEventListener("click", () => {
     $("#course-detail").hidden = true;
     $("#course-list").hidden = false;
@@ -798,25 +817,57 @@ function bindPlatform() {
   }, 2500);
 
   $("#health-refresh").addEventListener("click", loadHealth);
+
+  $$("#resource-tabs .chip-btn").forEach((btn) => btn.addEventListener("click", () => {
+    $$("#resource-tabs .chip-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    resourceTab = btn.dataset.resTab;
+    renderResources();
+  }));
+}
+
+let courseFilter = { level: "", category: "", q: "" };
+
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
 }
 
 async function loadCourses() {
-  const list = $("#course-list");
-  list.innerHTML = "<div class='hint'>加载中…</div>";
+  const grid = $("#course-list");
+  grid.innerHTML = "<div class='hint'>加载中…</div>";
+  const params = new URLSearchParams();
+  if (courseFilter.level) params.set("level", courseFilter.level);
+  if (courseFilter.category) params.set("category", courseFilter.category);
+  if (courseFilter.q) params.set("q", courseFilter.q);
   try {
-    const items = await api("/api/courses");
-    if (!items.length) { list.innerHTML = "<div class='hint'>还没有课程</div>"; return; }
-    list.innerHTML = items.map((c) => `
-      <div class="row-item">
-        <div class="grow">
-          <div class="item-title">${escapeHtml(c.title)} ${c.enrolled ? "<span class='badge'>已报名</span>" : ""}</div>
-          <div class="hint">${escapeHtml(c.owner_name)} · ${c.lesson_count} 课时 · ${c.student_count} 人</div>
+    const items = await api(`/api/courses?${params.toString()}`);
+    if (!items.length) { grid.innerHTML = "<div class='hint'>没有匹配的课程</div>"; return; }
+    grid.innerHTML = items.map((c) => `
+      <div class="course-card" data-course="${c.id}">
+        <div class="course-tags">
+          <span class="tag level">${escapeHtml(c.level)}</span>
+          <span class="tag cat">${escapeHtml(c.category)}</span>
         </div>
-        <button class="ghost" data-course="${c.id}">查看</button>
+        <h3>${escapeHtml(c.title)}</h3>
+        <p>${escapeHtml(c.description)}</p>
+        <div class="course-meta">
+          <span>📖 ${c.lesson_count} 章节课时</span>
+          <span>⏱ ${c.hours} 学时</span>
+        </div>
+        <div class="course-meta">
+          <span>${escapeHtml(c.owner_name)}</span>
+          <span>${c.student_count} 人报名${c.enrolled ? " · 已报名" : ""}</span>
+        </div>
       </div>`).join("");
-    list.querySelectorAll("[data-course]").forEach((b) => b.addEventListener("click", () => openCourse(+b.dataset.course)));
+    grid.querySelectorAll("[data-course]").forEach((el) => {
+      el.addEventListener("click", () => openCourse(+el.dataset.course));
+    });
   } catch (err) {
-    list.innerHTML = `<div class="hint">加载失败：${escapeHtml(err.message)}</div>`;
+    grid.innerHTML = `<div class="hint">加载失败：${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -826,49 +877,69 @@ async function openCourse(id) {
   $("#course-back").hidden = false;
   $("#course-detail").hidden = false;
   const done = new Set(data.completed);
-  const lessons = data.lessons.map((l) => `
-    <div class="lesson">
-      <div class="lesson-head">
-        <strong>${escapeHtml(l.title)}</strong>
-        ${done.has(l.id) ? "<span class='badge ok'>已完成</span>" : "<button class='ghost' data-done='" + l.id + "'>完成</button>"}
-      </div>
-      <div class="hint">${escapeHtml(l.content)}</div>
-    </div>`).join("");
-  $("#course-detail").innerHTML = `
-    <div class="detail-head">
-      <h3>${escapeHtml(data.course.title)}</h3>
-      <p class="hint">${escapeHtml(data.course.description)}</p>
-      <button class="ghost" id="course-enroll">报名</button>
-    </div>
-    ${lessons}
-    ${data.owner ? `
-      <form class="inline-form" id="lesson-form">
-        <input id="lesson-title" placeholder="课时标题" required />
-        <input id="lesson-content" placeholder="课时内容" />
-        <button type="submit">加课</button>
-      </form>` : ""}`;
+  let activeId = data.lessons.length ? data.lessons[0].id : null;
 
-  $("#course-enroll").addEventListener("click", async () => {
-    await api(`/api/courses/${id}/enroll`, { method: "POST" });
-    toast("报名成功");
-  });
-  $("#course-detail").querySelectorAll("[data-done]").forEach((b) => b.addEventListener("click", async () => {
-    await api(`/api/lessons/${b.dataset.done}/complete`, { method: "POST" });
-    toast("已标记完成");
-    openCourse(id);
-  }));
-  const form = $("#lesson-form");
-  if (form) {
-    form.addEventListener("submit", async (e) => {
+  const renderLesson = () => {
+    const lesson = data.lessons.find((l) => l.id === activeId);
+    $("#course-detail").innerHTML = `
+      <aside class="lesson-nav">
+        <div class="course-name">${escapeHtml(data.course.title)}</div>
+        ${data.lessons.map((l) => `
+          <button class="lesson-item ${l.id === activeId ? "active" : ""}" data-lesson="${l.id}">
+            ${done.has(l.id) ? "✓ " : ""}${escapeHtml(l.title)}
+          </button>`).join("")}
+      </aside>
+      <div class="lesson-main">
+        ${lesson ? `
+          <h3>${escapeHtml(lesson.title)}</h3>
+          ${lesson.video_url
+            ? `<video class="lesson-video" controls src="${escapeHtml(lesson.video_url)}"></video>`
+            : `<div class="video-placeholder">本节暂未配置视频（加课时可填视频地址）</div>`}
+          <div class="lesson-content">${escapeHtml(lesson.content)}</div>
+          <div class="row">
+            <button class="ghost" id="lesson-complete">${done.has(lesson.id) ? "✓ 已完成" : "标记完成"}</button>
+            <button class="ghost" id="course-enroll">报名课程</button>
+          </div>` : "<div class='hint'>还没有课时</div>"}
+        ${data.owner ? `
+          <form class="inline-form" id="lesson-form">
+            <input id="lesson-title" placeholder="课时标题" required />
+            <input id="lesson-content" placeholder="课时内容" />
+            <input id="lesson-video" placeholder="视频地址（可选，mp4 直链）" />
+            <button type="submit">加课</button>
+          </form>` : ""}
+      </div>`;
+
+    $("#course-detail").querySelectorAll("[data-lesson]").forEach((b) => {
+      b.addEventListener("click", () => { activeId = +b.dataset.lesson; renderLesson(); });
+    });
+    const complete = $("#lesson-complete");
+    if (complete && lesson) complete.addEventListener("click", async () => {
+      await api(`/api/lessons/${lesson.id}/complete`, { method: "POST" });
+      done.add(lesson.id);
+      toast("已标记完成");
+      renderLesson();
+    });
+    $("#course-enroll").addEventListener("click", async () => {
+      await api(`/api/courses/${id}/enroll`, { method: "POST" });
+      toast("报名成功");
+    });
+    const form = $("#lesson-form");
+    if (form) form.addEventListener("submit", async (e) => {
       e.preventDefault();
       await api(`/api/courses/${id}/lessons`, {
         method: "POST",
-        body: JSON.stringify({ title: $("#lesson-title").value.trim(), content: $("#lesson-content").value.trim() }),
+        body: JSON.stringify({
+          title: $("#lesson-title").value.trim(),
+          content: $("#lesson-content").value.trim(),
+          video_url: $("#lesson-video").value.trim(),
+        }),
       });
       toast("已加课");
       openCourse(id);
     });
-  }
+  };
+
+  renderLesson();
 }
 
 async function loadJobs() {
@@ -1028,40 +1099,92 @@ function barLevel(pct) {
   return "";
 }
 
-function metricCard(label, value, sub = "", pct = null) {
-  const bar = pct === null ? "" : `<div class="bar"><div style="width:${Math.min(100, pct)}%"></div></div>`;
-  return `
-    <div class="metric ${pct === null ? "" : barLevel(pct)}">
-      <div class="label">${label}</div>
-      <div class="value">${value}</div>
-      ${sub ? `<div class="sub">${sub}</div>` : ""}
-      ${bar}
-    </div>`;
+const healthHistory = { cpu: [], gpu: [] };
+
+function drawChart(canvas, values, color) {
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = "#eef0f7";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i += 1) {
+    const y = 8 + ((h - 24) * i) / 4;
+    ctx.beginPath();
+    ctx.moveTo(40, y);
+    ctx.lineTo(w - 8, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#9aa3b8";
+  ctx.font = "10px sans-serif";
+  for (let i = 0; i <= 4; i += 1) {
+    const y = 8 + ((h - 24) * i) / 4;
+    ctx.fillText(String(100 - i * 25), 8, y + 3);
+  }
+
+  if (!values.length) return;
+  const maxN = 24;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = 40 + ((w - 48) * i) / Math.max(1, Math.min(maxN, values.length) - 1);
+    const y = 8 + (h - 24) * (1 - Math.min(100, Math.max(0, v)) / 100);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  const lastX = 40 + ((w - 48) * (values.length - 1)) / Math.max(1, Math.min(maxN, values.length) - 1);
+  const lastY = 8 + (h - 24) * (1 - Math.min(100, Math.max(0, values[values.length - 1])) / 100);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 async function loadHealth() {
   const box = $("#health-metrics");
   try {
     const d = await api("/api/admin/health");
-    const gpu = d.gpu.available
-      ? d.gpu.gpus.map((g) => `${g.name} ${g.util}% · ${Math.round(g.mem_used_mb)}/${Math.round(g.mem_total_mb)}MB`).join("<br>")
-      : "未检测到 GPU";
-    const gpuPct = d.gpu.available ? Math.max(...d.gpu.gpus.map((g) => g.util)) : null;
-    const online = d.online;
-    const up = d.uptime_seconds;
-    const upText = `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`;
+    const cpu = d.cpu.percent;
+    const gpu = d.gpu.available ? Math.max(...d.gpu.gpus.map((g) => g.util)) : 0;
+    healthHistory.cpu.push(cpu);
+    healthHistory.gpu.push(gpu);
+    if (healthHistory.cpu.length > 24) healthHistory.cpu.shift();
+    if (healthHistory.gpu.length > 24) healthHistory.gpu.shift();
+    drawChart($("#cpu-chart"), healthHistory.cpu, "#22a06b");
+    drawChart($("#gpu-chart"), healthHistory.gpu, "#2f6fed");
 
+    const up = d.uptime_seconds;
     box.innerHTML = [
-      metricCard("CPU", `${d.cpu.percent}%`, `${d.cpu.cores} 核`, d.cpu.percent),
+      metricCard("CPU", `${cpu}%`, `${d.cpu.cores} 核`, cpu),
       metricCard("内存", `${d.memory.percent}%`, `${fmtBytes(d.memory.used)} / ${fmtBytes(d.memory.total)}`, d.memory.percent),
-      metricCard("磁盘（data 所在盘）", `${d.disk.percent}%`, `${fmtBytes(d.disk.used)} / ${fmtBytes(d.disk.total)}`, d.disk.percent),
-      metricCard("GPU", d.gpu.available ? `${gpuPct}%` : "不可用", gpu, gpuPct),
-      metricCard("在线用户（15 分钟）", `${online.student + online.teacher + online.admin}`, `学生 ${online.student} · 教师 ${online.teacher} · 管理员 ${online.admin}`),
-      metricCard("账号总数", `${online.total}`, "点击「用户管理」维护"),
-      metricCard("数据库", fmtBytes(d.db_bytes), "data/app.db"),
-      metricCard("上传目录", fmtBytes(d.upload_bytes), "data/uploads"),
-      metricCard("已运行", upText, "单进程 uvicorn"),
+      metricCard("磁盘", `${d.disk.percent}%`, `${fmtBytes(d.disk.used)} / ${fmtBytes(d.disk.total)}`, d.disk.percent),
+      metricCard("GPU", d.gpu.available ? `${gpu}%` : "不可用", d.gpu.available ? "" : "未检测到 GPU", d.gpu.available ? gpu : null),
+      metricCard("在线（15 分钟）", `${d.online.student + d.online.teacher + d.online.admin}`, `学生 ${d.online.student} · 教师 ${d.online.teacher}`),
+      metricCard("已运行", `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`, `DB ${fmtBytes(d.db_bytes)}`),
     ].join("");
+
+    $("#dashboard").innerHTML = `
+      <div class="dash-item"><div class="label">总教师数</div><div class="value blue">${d.users.teacher}</div></div>
+      <div class="dash-item"><div class="label">总学生数</div><div class="value green">${d.users.student}</div></div>
+      <div class="dash-item"><div class="label">在线教师数</div><div class="value">${d.online.teacher}</div></div>
+      <div class="dash-item"><div class="label">在线学生数</div><div class="value">${d.online.student}</div></div>
+      <div class="dash-item"><div class="label">CPU 使用率</div><div class="value green">${cpu}%</div></div>
+      <div class="dash-item"><div class="label">GPU 使用率</div><div class="value blue">${d.gpu.available ? gpu : 0}%</div></div>`;
+
+    const used = d.disk.used;
+    const total = d.disk.total;
+    const free = total - used;
+    const pct = Math.round((used / total) * 100);
+    $("#storage-monitor").innerHTML = `
+      <div style="font-size:26px;font-weight:600;color:var(--warn);text-align:center">${pct}%</div>
+      <div class="hint" style="text-align:center">存储使用率</div>
+      <div class="storage-bar"><div style="width:${pct}%"></div></div>
+      <div class="storage-meta"><span style="color:#d24b4b">已用 ${fmtBytes(used)}</span><span>总量 ${fmtBytes(total)}</span><span style="color:#1f9d63">剩余 ${fmtBytes(free)}</span></div>`;
 
     const svc = d.services;
     const svcChip = (label, ok) => `<span class="badge ${ok ? "ok" : "warn"}">${label}${ok ? " 已配置" : " 未配置"}</span>`;
@@ -1078,13 +1201,42 @@ async function loadHealth() {
     box.innerHTML = `<div class="hint">加载失败：${escapeHtml(err.message)}</div>`;
   }
 }
+function metricCard(label, value, sub = "", pct = null) {
+  const bar = pct === null ? "" : `<div class="bar"><div style="width:${Math.min(100, pct)}%"></div></div>`;
+  return `
+    <div class="metric ${pct === null ? "" : barLevel(pct)}">
+      <div class="label">${label}</div>
+      <div class="value">${value}</div>
+      ${sub ? `<div class="sub">${sub}</div>` : ""}
+      ${bar}
+    </div>`;
+}
+
+let resourceData = null;
+let resourceTab = "system";
 
 async function loadResources() {
   const list = $("#resource-list");
   const audit = $("#audit-list");
   list.innerHTML = "<div class='hint'>加载中…</div>";
   try {
-    const data = await api("/api/admin/resources");
+    resourceData = await api("/api/admin/resources");
+    renderResources();
+    audit.innerHTML = `<div class="section-title">最近操作</div>` + (
+      resourceData.audit.length
+        ? resourceData.audit.map((a) => `<div class="audit-item">${escapeHtml(a.created_at)} · ${escapeHtml(a.actor_name || "")} · ${escapeHtml(a.action)} ${escapeHtml(a.target)} ${escapeHtml(a.detail)}</div>`).join("")
+        : "<div class='hint'>暂无操作记录</div>"
+    );
+  } catch (err) {
+    list.innerHTML = `<div class="hint">加载失败：${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderResources() {
+  const list = $("#resource-list");
+  if (!resourceData) return;
+
+  if (resourceTab === "user") {
     list.innerHTML = `
       <table class="table">
         <thead>
@@ -1094,7 +1246,7 @@ async function loadResources() {
           </tr>
         </thead>
         <tbody>
-          ${data.users.map((u) => `
+          ${resourceData.users.map((u) => `
             <tr data-user="${u.id}">
               <td>${u.id}</td>
               <td>${escapeHtml(u.username)}<div class="hint">${escapeHtml(u.display_name)}</div></td>
@@ -1124,15 +1276,33 @@ async function loadResources() {
         loadResources();
       } catch (err) { toast(err.message, "error"); }
     }));
-
-    audit.innerHTML = `<div class="section-title">最近操作</div>` + (
-      data.audit.length
-        ? data.audit.map((a) => `<div class="audit-item">${escapeHtml(a.created_at)} · ${escapeHtml(a.actor_name || "")} · ${escapeHtml(a.action)} ${escapeHtml(a.target)} ${escapeHtml(a.detail)}</div>`).join("")
-        : "<div class='hint'>暂无操作记录</div>"
-    );
-  } catch (err) {
-    list.innerHTML = `<div class="hint">加载失败：${escapeHtml(err.message)}</div>`;
+    return;
   }
+
+  const isSystem = resourceTab === "system";
+  list.innerHTML = `
+    <table class="table">
+      <thead>
+        <tr>
+          <th>ID</th><th>资源名称</th><th>资源类型</th>
+          <th>${isSystem ? "总数量" : "已分配"}</th>
+          <th>${isSystem ? "" : "可用"}</th>
+          <th>单位</th><th>创建时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${resourceData.inventory.map((r) => `
+          <tr>
+            <td>${r.id}</td>
+            <td>${escapeHtml(r.name)}</td>
+            <td>${escapeHtml(r.type)}</td>
+            <td>${isSystem ? r.total : r.allocated}</td>
+            <td>${isSystem ? "" : r.available}</td>
+            <td>${escapeHtml(r.unit)}</td>
+            <td class="hint">${escapeHtml(r.created_at)}</td>
+          </tr>`).join("")}
+      </tbody>
+    </table>`;
 }
 
 init().catch((err) => {

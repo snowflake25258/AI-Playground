@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -70,6 +71,9 @@ CREATE TABLE IF NOT EXISTS courses (
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     owner_id INTEGER NOT NULL,
+    level TEXT NOT NULL DEFAULT '本科',
+    category TEXT NOT NULL DEFAULT '大模型开发',
+    hours INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 
@@ -78,6 +82,7 @@ CREATE TABLE IF NOT EXISTS lessons (
     course_id INTEGER NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL DEFAULT '',
+    video_url TEXT NOT NULL DEFAULT '',
     position INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
@@ -146,6 +151,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS resources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'compute',
+    total REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -156,6 +170,19 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
     if "last_login_at" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''")
+
+    ccols = {row[1] for row in conn.execute("PRAGMA table_info(courses)")}
+    for name, ddl in (
+        ("level", "TEXT NOT NULL DEFAULT '本科'"),
+        ("category", "TEXT NOT NULL DEFAULT '大模型开发'"),
+        ("hours", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in ccols:
+            conn.execute(f"ALTER TABLE courses ADD COLUMN {name} {ddl}")
+
+    lcols = {row[1] for row in conn.execute("PRAGMA table_info(lessons)")}
+    if "video_url" not in lcols:
+        conn.execute("ALTER TABLE lessons ADD COLUMN video_url TEXT NOT NULL DEFAULT ''")
 
 
 @contextmanager
@@ -189,23 +216,8 @@ def _seed(conn: sqlite3.Connection) -> None:
             ("admin", hash_password(admin_pwd), now()),
         )
 
-    if conn.execute("SELECT COUNT(*) FROM courses").fetchone()[0] == 0:
-        admin_id = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()[0]
-        cur = conn.execute(
-            "INSERT INTO courses (title, description, owner_id, created_at) VALUES (?, ?, ?, ?)",
-            ("大模型入门", "从提示词、参数到 MCP 的入门课，配合模型体验页动手。", admin_id, now()),
-        )
-        course_id = cur.lastrowid
-        lessons = [
-            ("第 1 课：文本模型与参数", "temperature 控制随机性，top_p 控制采样范围。到「文本」页用同一个问题分别试 0.1 和 1.2。"),
-            ("第 2 课：视觉模型", "上传一张图，让 qwen3-vl-plus 描述内容；观察提示词对结果的影响。"),
-            ("第 3 课：语音模型", "用讯飞 ASR 录一段话转文字，再用 TTS 合成一段语音。"),
-        ]
-        for pos, (title, content) in enumerate(lessons):
-            conn.execute(
-                "INSERT INTO lessons (course_id, title, content, position, created_at) VALUES (?, ?, ?, ?, ?)",
-                (course_id, title, content, pos, now()),
-            )
+    _seed_courses(conn)
+    _seed_resources(conn)
 
     if conn.execute("SELECT COUNT(*) FROM competitions").fetchone()[0] == 0:
         admin_id = conn.execute("SELECT id FROM users WHERE role='admin' LIMIT 1").fetchone()[0]
@@ -220,6 +232,76 @@ def _seed(conn: sqlite3.Connection) -> None:
                 "",
                 now(),
             ),
+        )
+
+
+def _seed_courses(conn: sqlite3.Connection) -> None:
+    """演示课程（按标题去重，已有库也能补齐）。"""
+    admin_id = conn.execute(
+        "SELECT id FROM users WHERE role='admin' LIMIT 1"
+    ).fetchone()[0]
+    samples = [
+        ("Python基础", "从零开始学习 Python 编程语言，掌握基础语法、数据类型、函数、类等核心概念。", "本科", "Python", 40,
+         [("第1章 初识Python", "Python 的安装、运行环境与第一个程序。"),
+          ("第2章 Python 语法元素", "变量、数据类型、运算符与表达式。"),
+          ("第3章 程序控制语句", "条件分支、循环与异常处理入门。")]),
+        ("机器学习", "学习机器学习的基本概念、算法原理和实践应用，包括线性回归、逻辑回归、随机森林等。", "本科", "机器学习", 30,
+         [("第1章 机器学习概述", "监督学习、无监督学习与模型评估。"),
+          ("第2章 线性回归", "最小二乘、梯度下降与过拟合。"),
+          ("第3章 决策树与随机森林", "特征选择、剪枝与集成思想。")]),
+        ("深度学习", "学习神经网络、卷积神经网络、循环神经网络等深度学习核心概念。", "本科", "深度学习", 35,
+         [("第1章 神经网络基础", "感知机、激活函数与反向传播。"),
+          ("第2章 卷积神经网络", "卷积、池化与经典 CNN 结构。"),
+          ("第3章 循环神经网络", "序列建模、LSTM 与注意力机制。")]),
+        ("具身智能", "学习机器人控制、机械臂操作、视觉感知等具身智能核心技术。", "本科", "具身智能", 45,
+         [("第1章 具身智能概述", "感知—决策—执行闭环。"),
+          ("第2章 机器人控制", "运动学、动力学与控制接口。"),
+          ("第3章 视觉感知", "目标检测、位姿估计与抓取。")]),
+        ("大模型开发", "学习大模型 API 调用、Prompt 工程、LangChain 应用开发等。", "本科", "大模型开发", 30,
+         [("第1章 认识大模型 API", "模型、Token、上下文与计费。"),
+          ("第2章 Prompt 工程", "系统提示词、少样本与结构化输出。"),
+          ("第3章 LangChain 与 Agent", "链式调用、工具与记忆。")]),
+        ("Python程序设计（高职）", "面向高职的 Python 入门与实训课程，强调动手完成小项目。", "高职", "Python", 48,
+         [("第1章 环境与工具", "安装 Python、配置 PyCharm 与 VS Code。"),
+          ("第2章 基础语法", "变量、输入输出、条件与循环。"),
+          ("第3章 综合练习", "用 Python 完成一个成绩统计小工具。")]),
+    ]
+    for title, desc, level, category, hours, lessons in samples:
+        exists = conn.execute("SELECT 1 FROM courses WHERE title = ?", (title,)).fetchone()
+        if exists:
+            conn.execute(
+                "UPDATE courses SET level = ?, category = ?, hours = ? WHERE title = ? AND (hours = 0 OR hours IS NULL)",
+                (level, category, hours, title),
+            )
+            continue
+        cur = conn.execute(
+            "INSERT INTO courses (title, description, owner_id, level, category, hours, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (title, desc, admin_id, level, category, hours, now()),
+        )
+        course_id = cur.lastrowid
+        for pos, (l_title, l_content) in enumerate(lessons):
+            conn.execute(
+                "INSERT INTO lessons (course_id, title, content, video_url, position, created_at)"
+                " VALUES (?, ?, ?, '', ?, ?)",
+                (course_id, l_title, l_content, pos, now()),
+            )
+
+
+def _seed_resources(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT COUNT(*) FROM resources").fetchone()[0]:
+        return
+    cpu = os.cpu_count() or 0
+    disk = shutil.disk_usage(DB_PATH.parent)
+    rows = [
+        ("CPU Cores", "compute", float(cpu), "cores"),
+        ("GPU Memory", "compute", 0.0, "GB"),
+        ("Storage", "storage", round(disk.total / 1024 ** 3, 2), "GB"),
+    ]
+    for name, typ, total, unit in rows:
+        conn.execute(
+            "INSERT INTO resources (name, type, total, unit, created_at) VALUES (?, ?, ?, ?, ?)",
+            (name, typ, total, unit, now()),
         )
 
 
@@ -334,25 +416,51 @@ def delete_conversation(conv_id: int, user_id: int) -> None:
 # --------------------------------------------------------------------------- #
 # 课程
 # --------------------------------------------------------------------------- #
-def list_courses(user_id: int) -> list[dict]:
+def list_courses(
+    user_id: int,
+    level: str | None = None,
+    category: str | None = None,
+    keyword: str | None = None,
+) -> list[dict]:
+    where = []
+    params: list = [user_id]
+    if level:
+        where.append("c.level = ?")
+        params.append(level)
+    if category:
+        where.append("c.category = ?")
+        params.append(category)
+    if keyword:
+        where.append("(c.title LIKE ? OR c.description LIKE ?)")
+        params.extend([f"%{keyword}%", f"%{keyword}%"])
+    clause = f"WHERE {' AND '.join(where)}" if where else ""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT c.*, u.display_name AS owner_name,
+            f"""SELECT c.*, u.display_name AS owner_name,
                       (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lesson_count,
                       (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS student_count,
                       EXISTS(SELECT 1 FROM enrollments e WHERE e.course_id = c.id AND e.user_id = ?) AS enrolled
                FROM courses c JOIN users u ON u.id = c.owner_id
-               ORDER BY c.id DESC""",
-            (user_id,),
+               {clause}
+               ORDER BY c.id""",
+            params,
         ).fetchall()
         return [dict(r) for r in rows]
 
 
-def create_course(title: str, description: str, owner_id: int) -> int:
+def create_course(
+    title: str,
+    description: str,
+    owner_id: int,
+    level: str = "本科",
+    category: str = "大模型开发",
+    hours: int = 0,
+) -> int:
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO courses (title, description, owner_id, created_at) VALUES (?, ?, ?, ?)",
-            (title, description, owner_id, now()),
+            "INSERT INTO courses (title, description, owner_id, level, category, hours, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (title, description, owner_id, level, category, hours, now()),
         )
         return cur.lastrowid
 
@@ -370,15 +478,16 @@ def course_lessons(course_id: int) -> list[sqlite3.Row]:
         ).fetchall()
 
 
-def add_lesson(course_id: int, title: str, content: str) -> int:
+def add_lesson(course_id: int, title: str, content: str, video_url: str = "") -> int:
     with connect() as conn:
         pos = conn.execute(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM lessons WHERE course_id = ?",
             (course_id,),
         ).fetchone()[0]
         cur = conn.execute(
-            "INSERT INTO lessons (course_id, title, content, position, created_at) VALUES (?, ?, ?, ?, ?)",
-            (course_id, title, content, pos, now()),
+            "INSERT INTO lessons (course_id, title, content, video_url, position, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (course_id, title, content, video_url, pos, now()),
         )
         return cur.lastrowid
 
@@ -603,3 +712,18 @@ def recent_audit(limit: int = 30) -> list[dict]:
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def resources_list() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM resources ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+
+def role_counts() -> dict:
+    with connect() as conn:
+        rows = conn.execute("SELECT role, COUNT(*) AS n FROM users GROUP BY role").fetchall()
+    data = {"student": 0, "teacher": 0, "admin": 0}
+    for row in rows:
+        data[row["role"]] = row["n"]
+    return data
