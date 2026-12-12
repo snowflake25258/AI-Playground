@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>登录 · 模型体验</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="/static/style.css?v=0.6" />
+<style>
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--bg); }
+  .login-card {
+    width: 360px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 12px 32px rgba(31, 36, 48, .06);
+  }
+  .login-card .brand { font-size: 20px; }
+  .login-card input {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: inherit;
+  }
+  .login-card input:focus { border-color: var(--brand); outline: none; }
+  .login-card .error { color: var(--err); }
+  .switch-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <form class="login-card" id="login-form">
+    <div class="brand">模型体验 · 教学平台</div>
+    <p class="hint" id="mode-hint">用账号登录；没有账号可以直接注册</p>
+    <input id="username" placeholder="用户名" autocomplete="username" required />
+    <input id="password" type="password" placeholder="密码" autocomplete="current-password" required />
+    <input id="display" placeholder="显示名（仅注册时填）" hidden />
+    <button type="submit" id="submit-btn">登录</button>
+    <div class="switch-row">
+      <span id="switch-hint">还没有账号？</span>
+      <button type="button" class="link" id="switch-btn">注册一个</button>
+    </div>
+    <div class="hint error" id="error" hidden></div>
+  </form>
+<script>
+  let mode = "login";
+  const $ = (id) => document.getElementById(id);
+
+  $("switch-btn").addEventListener("click", () => {
+    mode = mode === "login" ? "register" : "login";
+    const isReg = mode === "register";
+    $("display").hidden = !isReg;
+    $("submit-btn").textContent = isReg ? "注册并进入" : "登录";
+    $("mode-hint").textContent = isReg ? "注册后自动登录（角色：学生）" : "用账号登录；没有账号可以直接注册";
+    $("switch-hint").textContent = isReg ? "已经有账号？" : "还没有账号？";
+    $("switch-btn").textContent = isReg ? "去登录" : "注册一个";
+    $("error").hidden = true;
+  });
+
+  $("login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const btn = $("submit-btn");
+    const err = $("error");
+    err.hidden = true;
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = "请稍等…";
+
+    const body = {
+      username: $("username").value.trim(),
+      password: $("password").value,
+    };
+    if (mode === "register") body.display_name = $("display").value.trim();
+
+    try {
+      const url = mode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (resp.ok) { location.href = "/"; return; }
+      const data = await resp.json().catch(() => ({}));
+      err.textContent = data.detail || "操作失败";
+      err.hidden = false;
+    } catch (e) {
+      err.textContent = "网络错误：" + e.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
+</script>
+</body>
+</html>
